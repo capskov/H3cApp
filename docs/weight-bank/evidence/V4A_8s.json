@@ -1,0 +1,175 @@
+{
+  "exit": 0,
+  "stop_reason": "process exit",
+  "wall_seconds": 585.3293324580001,
+  "first_guard_crossing_s": null,
+  "swap": 4784128,
+  "whole_disk_delta": {
+    "Read": 39847182336,
+    "Write": 109203456
+  },
+  "timings": [
+    "V4A_PREP_START request=1",
+    "V4A_PREP_READY request=1 seconds=11.116647",
+    "V4A_PREP_START request=2",
+    "V4A_PREP_READY request=2 seconds=9.739521",
+    "V4A_DENOISE_START request=1",
+    "V4A_DENOISE_READY request=1 seconds=280.096084",
+    "V4A_DENOISE_START request=2",
+    "V4A_DENOISE_READY request=2 seconds=283.068260"
+  ],
+  "bank_unique_ids": 600,
+  "bank_weight_bytes": 19280870400,
+  "bank_captured_fields": 600,
+  "borrow_counts": {
+    "DENOISE request=1": 600,
+    "DENOISE request=2": 600
+  },
+  "borrow_same_backing_objects": {
+    "DENOISE request=1": true,
+    "DENOISE request=2": true
+  },
+  "block_loaded_calls_by_denoise": {
+    "1": 50,
+    "2": 0
+  },
+  "condition_roundtrip_hash_match": {
+    "1": {
+      "text": true,
+      "condition video": true,
+      "augmented condition video": true
+    },
+    "2": {
+      "text": true,
+      "condition video": true,
+      "augmented condition video": true
+    }
+  },
+  "hashes": {
+    "PREP request=1": {
+      "vision merged": [
+        "66743859f284ae21",
+        2580480
+      ],
+      "vision deepstack0": [
+        "34b1a4010a1c1ac0",
+        2580480
+      ],
+      "text": [
+        "b7d4b893199e4962",
+        3123200
+      ],
+      "condition video": [
+        "12c1c42bb222c885",
+        96768
+      ],
+      "augmented condition video": [
+        "1846714388b1b4d0",
+        96768
+      ]
+    },
+    "PREP request=2": {
+      "vision merged": [
+        "7a22c968e2af38a9",
+        2580480
+      ],
+      "vision deepstack0": [
+        "84381fd5cecb8bb2",
+        2580480
+      ],
+      "text": [
+        "a78b49137a5117d1",
+        3153920
+      ],
+      "condition video": [
+        "ba435b790b291721",
+        96768
+      ],
+      "augmented condition video": [
+        "ead1037366ffbab7",
+        96768
+      ]
+    },
+    "DENOISE request=1": {
+      "text": [
+        "b7d4b893199e4962",
+        3123200
+      ],
+      "condition video": [
+        "12c1c42bb222c885",
+        96768
+      ],
+      "augmented condition video": [
+        "1846714388b1b4d0",
+        96768
+      ],
+      "noise video": [
+        "b36814b56a89289c",
+        5515776
+      ],
+      "noise audio": [
+        "c758f82b998cd354",
+        81920
+      ],
+      "denoised video": [
+        "37748c5e4fe2fa9c",
+        5515776
+      ],
+      "denoised audio": [
+        "40912d9fb5cd167f",
+        81920
+      ]
+    },
+    "DENOISE request=2": {
+      "text": [
+        "a78b49137a5117d1",
+        3153920
+      ],
+      "condition video": [
+        "ba435b790b291721",
+        96768
+      ],
+      "augmented condition video": [
+        "ead1037366ffbab7",
+        96768
+      ],
+      "noise video": [
+        "b36814b56a89289c",
+        5515776
+      ],
+      "noise audio": [
+        "c758f82b998cd354",
+        81920
+      ],
+      "denoised video": [
+        "71d10d81ca274f5a",
+        5515776
+      ],
+      "denoised audio": [
+        "eadfc4d0b485a7e0",
+        81920
+      ]
+    }
+  },
+  "latent_sizes": {
+    "Olivia-V4A-1.h3lt": 5597732,
+    "Olivia-V4A-2.h3lt": 5597732
+  },
+  "decode": {
+    "1": {
+      "seconds": 103.014010584,
+      "swap": 0,
+      "guard": false,
+      "video": {
+        "decoded": true,
+        "fps": 24,
+        "frames": 192,
+        "height": 672,
+        "last_pts": 7.958333333333333,
+        "name": "Olivia-V4A-图1_384x672_8秒.mp4",
+        "seconds": 8,
+        "width": 384
+      }
+    }
+  }
+}

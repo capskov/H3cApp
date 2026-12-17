@@ -1,0 +1,190 @@
+{
+  "exit": 0,
+  "stop_reason": "process exit",
+  "wall_seconds": 305.717831166,
+  "first_guard_crossing_s": null,
+  "swap": 720896,
+  "whole_disk_delta": {
+    "Read": 32568016896,
+    "Write": 68468736
+  },
+  "timings": [
+    "V4A_PREP_START request=1",
+    "V4A_PREP_READY request=1 seconds=10.323653",
+    "V4A_PREP_START request=2",
+    "V4A_PREP_READY request=2 seconds=8.667674",
+    "V4A_DENOISE_START request=1",
+    "V4A_DENOISE_READY request=1 seconds=147.678109",
+    "V4A_DENOISE_START request=2",
+    "V4A_DENOISE_READY request=2 seconds=138.079390"
+  ],
+  "bank_unique_ids": 600,
+  "bank_weight_bytes": 19280870400,
+  "bank_captured_fields": 600,
+  "borrow_counts": {
+    "DENOISE request=1": 600,
+    "DENOISE request=2": 600
+  },
+  "borrow_same_backing_objects": {
+    "DENOISE request=1": true,
+    "DENOISE request=2": true
+  },
+  "block_loaded_calls_by_denoise": {
+    "1": 50,
+    "2": 0
+  },
+  "condition_roundtrip_hash_match": {
+    "1": {
+      "text": true,
+      "condition video": true,
+      "augmented condition video": true
+    },
+    "2": {
+      "text": true,
+      "condition video": true,
+      "augmented condition video": true
+    }
+  },
+  "hashes": {
+    "PREP request=1": {
+      "vision merged": [
+        "b4589b2303bf56d9",
+        2580480
+      ],
+      "vision deepstack0": [
+        "f878c20c0fe33490",
+        2580480
+      ],
+      "text": [
+        "22164c378e9086bf",
+        3266560
+      ],
+      "condition video": [
+        "31e1362855ecc196",
+        96768
+      ],
+      "augmented condition video": [
+        "78aba1e876bea20e",
+        96768
+      ]
+    },
+    "PREP request=2": {
+      "vision merged": [
+        "475e5299b65b69c4",
+        2580480
+      ],
+      "vision deepstack0": [
+        "e0aab0c7c64fddb6",
+        2580480
+      ],
+      "text": [
+        "fe620f3cfd0be28a",
+        3911680
+      ],
+      "condition video": [
+        "cc7173931ca91c3a",
+        96768
+      ],
+      "augmented condition video": [
+        "beb4b28c588d9ed0",
+        96768
+      ]
+    },
+    "DENOISE request=1": {
+      "text": [
+        "22164c378e9086bf",
+        3266560
+      ],
+      "condition video": [
+        "31e1362855ecc196",
+        96768
+      ],
+      "augmented condition video": [
+        "78aba1e876bea20e",
+        96768
+      ],
+      "noise video": [
+        "63e213f8d1a1664b",
+        3580416
+      ],
+      "noise audio": [
+        "ebc7cf9387e280e4",
+        52992
+      ],
+      "denoised video": [
+        "dcfee6ca0bc9d5c6",
+        3580416
+      ],
+      "denoised audio": [
+        "047838a365ae4da6",
+        52992
+      ]
+    },
+    "DENOISE request=2": {
+      "text": [
+        "fe620f3cfd0be28a",
+        3911680
+      ],
+      "condition video": [
+        "cc7173931ca91c3a",
+        96768
+      ],
+      "augmented condition video": [
+        "beb4b28c588d9ed0",
+        96768
+      ],
+      "noise video": [
+        "63e213f8d1a1664b",
+        3580416
+      ],
+      "noise audio": [
+        "ebc7cf9387e280e4",
+        52992
+      ],
+      "denoised video": [
+        "200bb8836ebfa917",
+        3580416
+      ],
+      "denoised audio": [
+        "d3c69c3a0660dfbb",
+        52992
+      ]
+    }
+  },
+  "latent_sizes": {
+    "Olivia-V4A-1.h3lt": 3633444,
+    "Olivia-V4A-2.h3lt": 3633444
+  },
+  "decode": {
+    "1": {
+      "seconds": 60.45461624999999,
+      "swap": 0,
+      "guard": false,
+      "video": {
+        "decoded": true,
+        "fps": 24,
+        "frames": 124,
+        "height": 672,
+        "last_pts": 5.125,
+        "name": "Olivia-V4A-图1_384x672_5秒.mp4",
+        "seconds": 5.175,
+        "width": 384
+      }
+    },
+    "2": {
+      "seconds": 58.941271958000016,
+      "swap": 0,
+      "guard": false,
+      "video": {
+        "decoded": true,
+        "fps": 24,
+        "frames": 124,
+        "height": 672,
+        "last_pts": 5.125,
+        "name": "Olivia-V4A-图2_384x672_5秒.mp4",
+        "seconds": 5.175,
+        "width": 384
+      }
+    }
+  }
+}

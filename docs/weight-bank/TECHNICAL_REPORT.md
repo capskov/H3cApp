@@ -1,0 +1,6 @@
+# Fixed DiT weights across requests
+The original Prepared DiT cache is keyed by request conditioning. Reusing that whole object after dropping the conditioning key would risk using another request's state. Instead, this experiment keeps the normal key and separates fixed weight ownership from request state. Separate contexts precompute the two requests' text, image, refined text and schedule data. The first denoise loads and captures 50 blocks once. Subsequent denoise borrows the same backing buffers while consuming its own prepared conditioning. After both latents are produced, the bank is released before VAE decoding.
+
+Evidence: per-layer/field Metal buffer identity and byte size were compared across both denoises (600 entries); normal block loader counters were 50 and 0. Per-job conditioning round-trip hashes were checked. Object identity is not a measurement of physical residency. No full same-request numerical regression against ordinary Resident was completed.
+
+Earlier probes support transient memory pressure as an explanation: startup can fail during allocation or first denoise submission, and late conditioning while the bank is live can also trigger swap. These are observed phase correlations, not proof of a specific macOS paging rule. See [research history](RESEARCH_HISTORY.md) and [sanitized measurements](evidence/).

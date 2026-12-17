@@ -1154,6 +1154,27 @@ const char *h3_gpu_error(const h3_gpu *opaque) {
     return message ? message : "unknown Metal error";
 }
 
+const void *h3_probe_buffer_identity(const h3_gpu_tensor *tensor) {
+    return tensor ? (__bridge const void *)TENSOR(tensor).buffer : NULL;
+}
+h3_gpu_tensor *h3_probe_borrow_tensor(h3_gpu *target, const h3_gpu_tensor *source) {
+    if (!target || !source) return NULL;
+    H3Tensor *src = TENSOR(source);
+    if (!src.buffer || GPU(target).device.registryID != src.buffer.device.registryID) return NULL;
+    H3Tensor *t = [[H3Tensor alloc] init];
+    t.elements=src.elements; t.bytes=src.bytes; t.dtype=src.dtype;
+    t.buffer=src.buffer;
+    /* Alias keeps the original MTLBuffer alive without making a new buffer
+       or letting per-job free mark the shared buffer purgeable. No owner:
+       the bank, not the individual job, accounts for its allocation. */
+    t.aliasParent=src.buffer;
+    return (__bridge_retained h3_gpu_tensor *)t;
+}
+
+uint64_t h3_probe_metal_bytes(const h3_gpu *opaque) {
+    return opaque ? GPU((h3_gpu *)(void *)opaque).device.currentAllocatedSize : 0;
+}
+
 int h3_gpu_get_stats(const h3_gpu *opaque, h3_gpu_stats *stats) {
     if (!opaque || !stats) return 0;
     *stats = GPU((h3_gpu *)(void *)opaque).stats;

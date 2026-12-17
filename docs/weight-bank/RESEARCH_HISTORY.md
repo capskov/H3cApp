@@ -1,0 +1,6 @@
+# Research history
+1. An early GXS v5 Turbo 8 s Resident run completed, but later runs with the same settings did not reliably reproduce it. Reboot and prior INT8 cache warmup did not prevent first-denoise swap; background cleanup likewise did not establish reliability.
+2. Short probes located failures around the last weight allocations and first denoise. Pacing CPU loads at 300 ms per two layers let one probe reach the enqueue boundary at ~0.94 MiB added swap. GPU grouping was tested separately (30 to 10 blocks). Direct ConvRot conversion into the target Metal buffer eliminated an intermediate BF16 copy; four sampled conversions matched byte-for-byte, but crossing the load boundary did not guarantee a full step.
+3. GXS full 8 s Resident completed in 370.04 s at 28.62 MiB added swap. A nominally identical follow-up hit 521.88 MiB and was stopped. This was not stable Resident proof.
+4. Olivia's empty bank preload hit protection before any photo/prompt. Guiding a normal load established the bank, but encoding new inputs while it remained live hit protection in Refine Text, before reuse; that does not indicate image-dependent weights.
+5. V4A precomputes conditions separately, loads weights once, runs two denoises, and decodes after bank release. Two 5 s batches and one 8 s latent batch were verified. See [benchmarks](BENCHMARKS.md).

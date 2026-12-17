@@ -321,6 +321,7 @@ struct h3_dit {
     double stream_read_seconds;
     double stream_wait_seconds;
     char *attention_cache_path;
+    int preload_int8_resident; /* experimental, checked H3AC -> resident buffers */
     int attention_stream;
     int mlp_stream;
     /* LoRA adapters (h3_params.loras). Resident projections are patched
@@ -553,6 +554,14 @@ int h3_dit_allocate_attention_slot(h3_dit *dit, h3_dit_attention_slot *slot,
                                    char *error, size_t error_size);
 void h3_dit_free_attention_slot(h3_dit_attention_slot *slot);
 int h3_dit_read_attention_layer(h3_dit_attention_job *job);
+int h3_lab_bank_preload(const char *transformer, const char *cache,
+                        char *error, size_t error_size);
+void h3_lab_bank_free(void);
+int h3_lab_bank_capture(h3_dit *dit, char *error, size_t error_size);
+int h3_lab_bank_is_ready(void);
+int h3_lab_bank_borrow(h3_dit *dit, unsigned index, char *error, size_t error_size);
+int h3_dit_load_cache_resident_block(h3_dit *dit, unsigned index,
+                                      char *error, size_t error_size);
 /* comfy_direct: whether every active block's four dense linears are
  * ComfyUI int8 weights the int8 kernels can take as stored; describing one
  * block's (after its norms are loaded); releasing them all. */

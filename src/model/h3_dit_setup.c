@@ -1,5 +1,6 @@
 /* Building a DiT for one generation: the text refiner, RoPE and row maps, the core weights, activations, the prepared conditioning and h3_dit_load_t2va itself. Split out of h3_dit.c. */
 #include "h3_dit_private.h"
+#include "h3_resident_probe.h"
 static int run_refiner_block(h3_dit *dit, const h3_dit_block *weight,
                              h3_gpu_tensor *hidden, h3_gpu_tensor *norm,
                              h3_gpu_tensor *qkv, h3_gpu_tensor *query,
@@ -627,15 +628,35 @@ static int load_step_heads(h3_dit *dit, char *error, size_t error_size) {
 
 static int load_core(h3_dit *dit, h3_dit_progress progress, void *opaque,
                      char *error, size_t error_size) {
+    if (h3_resident_probe(dit->gpu, "core_enter", -1, 0)) goto probe_stop;
+    if (getenv("GXS_TRACE"))
+        fprintf(stderr, "GXS_PATH ssd=%d attention_stream=%d mlp_stream=%d comfy_direct=%d hyperflow=%d int8_mlp=%d int8_qkv=%d int8_out=%d preloaded_cache_resident=%d\n",
+                dit->ssd_streaming, dit->attention_stream, dit->mlp_stream,
+                dit->comfy_direct, !!dit->hyperflow, dit->int8_mlp,
+                dit->int8_qkv, dit->int8_attention_out, dit->preload_int8_resident);
     for (unsigned index = 0; index < H3_DIT_BLOCKS; index++) {
         if (!dit->block_active[index]) {
             h3_dit_report(progress, opaque, "load transformer core", (int)index + 1,
                    H3_DIT_BLOCKS);
             continue;
         }
+        if (h3_resident_probe(dit->gpu, "block_start", (int)index, 0))
+            goto probe_stop;
         char prefix[64];
         snprintf(prefix, sizeof(prefix), "blocks.%u.", index);
-        if (dit->hyperflow && !dit->ssd_streaming) {
+        if (dit->preload_int8_resident) {
+            if (dit->keep_bf16_mlp || dit->keep_bf16_qkv ||
+                dit->keep_bf16_attention_out) {
+                h3_dit_fail(error, error_size, "cached resident does not support BF16-retaining diagnostics");
+                return 0;
+            }
+            if (getenv("GXS_WEIGHT_BANK")) {
+                if (!h3_lab_bank_borrow(dit, index, error, error_size)) return 0;
+            } else if (!h3_dit_load_block_norms(dit, &dit->blocks[index], prefix,
+                                         error, error_size) ||
+                !h3_dit_load_cache_resident_block(dit, index, error, error_size))
+                return 0;
+        } else if (dit->hyperflow && !dit->ssd_streaming) {
             /* Resident. Dense parts are quantized like any block; factored
              * ones (and a dense half of a factored MLP) stay BF16. */
             h3_dit_block *block = &dit->blocks[index];
@@ -674,6 +695,8 @@ static int load_core(h3_dit *dit, h3_dit_progress progress, void *opaque,
         } else {
             if (!h3_dit_load_block(dit, &dit->blocks[index], prefix, 0, index,
                             error, error_size)) return 0;
+            if (h3_resident_probe(dit->gpu, "block_loaded", (int)index, 0))
+                goto probe_stop;
             if (dit->int8_mlp &&
                 !h3_dit_quantize_block_mlp(dit, &dit->blocks[index],
                                     error, error_size)) return 0;
@@ -684,9 +707,18 @@ static int load_core(h3_dit *dit, h3_dit_progress progress, void *opaque,
                 !h3_dit_quantize_block_attention_out(
                     dit, &dit->blocks[index], error, error_size)) return 0;
         }
+        if (h3_resident_probe(dit->gpu, "block_ready", (int)index, 0))
+            goto probe_stop;
         h3_dit_report(progress, opaque, "load transformer core", (int)index + 1,
                H3_DIT_BLOCKS);
+        if (!getenv("GXS_WEIGHT_BANK")) h3_resident_probe_pace(index);
     }
+    if (h3_resident_probe(dit->gpu, "core_exit", -1, 0)) goto probe_stop;
+    goto core_loaded;
+probe_stop:
+    h3_dit_fail(error, error_size, "GXS probe: Swap protection in core load");
+    return 0;
+core_loaded:
     if (dit->ssd_streaming) {
         unsigned first = h3_dit_first_active_block(dit);
         if (first == H3_DIT_BLOCKS) {
@@ -1184,6 +1216,11 @@ static int refine_text_reusing(h3_dit *dit, const h3_text_embedding *text,
         fprintf(stderr, "h3: refined text cache hit\n");
         return 1;
     }
+    if (getenv("GXS_V4A_REQUIRE_CONDITION_HIT")) {
+        free(lora_key);
+        h3_dit_fail(error,error_size,"V4A refuses to recompute refined text with bank active");
+        return 0;
+    }
     prep_clear_refined(prep);
     if (!refine_text(dit, text, error, error_size)) {
         free(lora_key);
@@ -1456,6 +1493,7 @@ static h3_dit *load_dit(const char *weight_directory,
         use_slower_unfused_int8_inputs = 1;
         use_slower_row_major_attention_output = 1;
     }
+    const int preload_resident = getenv("GXS_PRELOAD_CACHE") != NULL;
     const char *attention_cache_path = dit->comfy_direct ? NULL :
         h3_option("H3_ATTENTION_CACHE");
     const char *attention_cache_dir = dit->comfy_direct ? NULL :
@@ -1514,6 +1552,15 @@ static h3_dit *load_dit(const char *weight_directory,
         free(selected_cache_path);
         selected_cache_path = NULL;
     }
+    if (preload_resident &&
+        (!attention_cache_path || !*attention_cache_path || lora_count ||
+         dit->overlay || dit->hyperflow || !dit->int8_mlp || dit->ssd_streaming ||
+         dit->comfy_direct || model_kind != H3_CACHE_MODEL_FL2VA)) {
+        h3_dit_fail(error, error_size,
+            "cached resident experiment requires validated dense FL2VA INT8 cache, no LoRA/overlay/streaming");
+        free(selected_cache_path);
+        goto failed;
+    }
     if (attention_cache_path && *attention_cache_path) {
         if (!dit->int8_qkv || !dit->int8_attention_out) {
             h3_dit_fail(error, error_size,
@@ -1525,7 +1572,8 @@ static h3_dit *load_dit(const char *weight_directory,
             goto failed;
         }
         const char *stream_mlp = h3_option("H3_INT8_STREAM_MLP");
-        int want_mlp_stream = stream_mlp && *stream_mlp && strcmp(stream_mlp, "0");
+        int want_mlp_stream = preload_resident ||
+            (stream_mlp && *stream_mlp && strcmp(stream_mlp, "0"));
         if (want_mlp_stream && !dit->int8_mlp) {
             h3_dit_fail(error, error_size,
                  "H3_INT8_STREAM_MLP needs the int8 MLP path (unavailable "
@@ -1550,8 +1598,9 @@ static h3_dit *load_dit(const char *weight_directory,
             h3_dit_fail(error, error_size, "out of memory copying cache path");
             goto failed;
         }
-        dit->attention_stream = 1;
-        dit->mlp_stream = want_mlp_stream;
+        dit->preload_int8_resident = preload_resident;
+        dit->attention_stream = !preload_resident;
+        dit->mlp_stream = !preload_resident && want_mlp_stream;
     }
     free(selected_cache_path);
     if (dit->comfy_direct) {
@@ -1741,12 +1790,37 @@ static h3_dit *load_dit(const char *weight_directory,
         h3_dit_schedule_prune(dit->schedule, dit->block_active,
                               H3_DIT_BLOCKS);
     }
+    if (getenv("GXS_V4A_PREP_ONLY")) {
+        if (!dit->schedule || !prep || !prep->refined_output || !prep->adaln ||
+            h3_resident_probe(dit->gpu,"v4a_prepare_end",-1,0)) {
+            h3_dit_fail(error,error_size,"V4A precompute failed or Swap guard crossed");
+            goto failed;
+        }
+        fprintf(stderr,"V4A_PREP_COMPLETE 1\n");
+        h3_dit_fail(error,error_size,"V4A precompute complete (intentional stop)");
+        goto failed;
+    }
     if (!dit->schedule || !prepare_rope(dit, error, error_size) ||
         !prepare_maps(dit, text, error, error_size) ||
         !prepare_projection_maps(dit, error, error_size) ||
         !prepare_token_reduction_maps(dit, error, error_size) ||
-        !load_core(dit, progress, progress_opaque, error, error_size) ||
-        !allocate_activations(dit, error, error_size)) goto failed;
+        !load_core(dit, progress, progress_opaque, error, error_size)) goto failed;
+    if (getenv("GXS_V4A_CAPTURE_AND_RUN")) {
+        if (!h3_lab_bank_capture(dit,error,error_size)) goto failed;
+        fprintf(stderr,"V4A_BANK_CAPTURE logical_layers=50\n");
+        for (unsigned i=0;i<H3_DIT_BLOCKS;i++)
+            if (!h3_lab_bank_borrow(dit,i,error,error_size)) goto failed;
+    }
+    if (getenv("GXS_CAPTURE_GUIDE")) {
+        if (!h3_lab_bank_capture(dit,error,error_size)) goto failed;
+        h3_dit_fail(error,error_size,"GXS guide: stopped intentionally after capturing 50 blocks");
+        goto failed;
+    }
+    if (!allocate_activations(dit, error, error_size)) goto failed;
+    if (h3_resident_probe(dit->gpu, "activations_ready", -1, 0)) {
+        h3_dit_fail(error, error_size, "GXS probe: Swap protection after activations");
+        goto failed;
+    }
     /* Keep LoRA factors only for projections that stream in again every
      * step; resident ones were patched once in load_core(). */
     for (int projection = 0; projection < H3_LORA_PROJECTIONS; projection++) {

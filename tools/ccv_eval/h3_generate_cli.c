@@ -24,6 +24,9 @@
 #include "h3.h"
 #include "h3_codecopsd.h"
 #include "h3_gpu.h"
+#include "h3_resident_probe.h"
+#include "h3_dit_private.h"
+#include "h3_metal.h"
 #include "h3_host.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -44,7 +47,7 @@ static int g_previews_received = 0;
 static int on_progress(const char *phase, int completed, int total, void *opaque) {
     (void)opaque;
     printf("[%7.2fs] [progress] %s %d/%d\n", now() - g_start, phase, completed, total);
-    return 0;
+    return h3_resident_probe(NULL, phase, completed, 0);
 }
 
 static int on_frame(const h3_frame *frame, void *opaque) {
@@ -101,7 +104,142 @@ static int env_int(const char *name, int fallback) {
     return v && *v ? atoi(v) : fallback;
 }
 
+static int run_weight_bank(const char *model, const char *cache, int guide) {
+    char weights[4096], error[512]={0};
+    setvbuf(stdout,NULL,_IOLBF,0);
+    g_start=now();
+    setenv("H3_ATTENTION_CACHE",cache,1);
+    setenv("GXS_PRELOAD_CACHE","1",1);
+    setenv("GXS_WEIGHT_BANK","1",1);
+    snprintf(weights,sizeof(weights),"%s/FL2VA/transformer",model);
+    if (!guide) {
+        if (!h3_lab_bank_preload(weights,cache,error,sizeof(error))) {
+            fprintf(stderr,"BANK_FAILED %s\n",error); return 1;
+        }
+        printf("BANK_READY seconds=%.6f layers=50\n",now()-g_start);
+    } else {
+        unsetenv("H3_ATTENTION_CACHE"); unsetenv("GXS_PRELOAD_CACHE");
+        unsetenv("GXS_WEIGHT_BANK"); setenv("GXS_CAPTURE_GUIDE","1",1);
+        setenv("GXS_PACE_MS","300",1);
+    }
+    h3_ctx *ctx=h3_load_dir(model);
+    if (!ctx) {h3_lab_bank_free(); return 1;}
+    char *image=NULL,*prompt=NULL,*output=NULL; size_t a=0,b=0,c=0;
+    int status=0,job=0;
+    while (getline(&image,&a,stdin)>0) {
+        if (getline(&prompt,&b,stdin)<=0 || getline(&output,&c,stdin)<=0) {status=1;break;}
+        image[strcspn(image,"\r\n")]=0;prompt[strcspn(prompt,"\r\n")]=0;output[strcspn(output,"\r\n")]=0;
+        if (!*image || !*prompt || !*output) {status=1;break;}
+        const int guiding=guide && !h3_lab_bank_is_ready();
+        g_start=now(); if(!guiding) job++;
+        if (h3_resident_probe(NULL,guiding?"guide_start":"bank_job_start",job,0)) {status=1;break;}
+        if (guiding) printf("BANK_GUIDE_START\n"); else printf("BANK_JOB_START %d\n",job);
+        h3_params params=H3_PARAMS_DEFAULT;
+        params.first_frame=image; params.output_path=output;
+        params.width=384; params.height=672; params.frames=124; params.steps=4;
+        params.seed=368041; params.dit_layers=50;params.core_reuse=1;
+        params.denoise_reuse=1;params.audio_sigma_shift=4;
+        params.sampler=H3_SAMPLER_EULER;params.on_progress=on_progress;
+        h3_result *result=h3_generate(ctx,prompt,&params);
+        if (guiding) {
+            if (result) h3_result_free(result);
+            if (!h3_lab_bank_is_ready()) {
+                fprintf(stderr,"BANK_GUIDE_FAILED %s\n",h3_last_error(ctx));
+                status=1; break;
+            }
+            unsetenv("GXS_CAPTURE_GUIDE");
+            setenv("H3_ATTENTION_CACHE",cache,1);
+            setenv("GXS_PRELOAD_CACHE","1",1);
+            setenv("GXS_WEIGHT_BANK","1",1);
+            printf("BANK_READY seconds=%.6f layers=50 guide_discarded=1\n",now()-g_start);
+            continue;
+        }
+        if (!result) {
+            fprintf(stderr,"BANK_JOB_FAILED %d %s\n",job,h3_last_error(ctx));
+            status=1;break;
+        }
+        printf("BANK_JOB_READY %d seconds=%.6f frames=%d fps=%d\n",job,now()-g_start,result->frames,result->fps);
+        h3_result_free(result);
+    }
+    free(image);free(prompt);free(output);
+    h3_free(ctx);h3_lab_bank_free();
+    return status;
+}
+
+static int run_v4a(const char *model, const char *cache) {
+    setvbuf(stdout,NULL,_IOLBF,0);
+    h3_ctx *ctx[2]={NULL,NULL};
+    char *line[6]={NULL,NULL,NULL,NULL,NULL,NULL};
+    size_t cap[6]={0,0,0,0,0,0};
+    int status=1;
+    h3_params params[2]={H3_PARAMS_DEFAULT,H3_PARAMS_DEFAULT};
+    for(int i=0;i<6;i++) {
+        if(getline(&line[i],&cap[i],stdin)<=0) goto done;
+        line[i][strcspn(line[i],"\r\n")]=0;
+        if(!line[i][0]) goto done;
+    }
+    unsetenv("H3_ATTENTION_CACHE");
+    unsetenv("GXS_PRELOAD_CACHE");
+    unsetenv("GXS_WEIGHT_BANK");
+    setenv("H3_DEBUG_HASHES","1",1);
+    for (int j=0;j<2;j++) {
+        ctx[j]=h3_load_dir(model);
+        if(!ctx[j]) goto done;
+        h3_cache_set_targets(ctx[j],H3_CACHE_CONDITIONING|H3_CACHE_REFINED_TEXT|H3_CACHE_ADALN);
+        h3_params *p=&params[j];
+        p->width=384;p->height=672;p->frames=env_int("GXS_V4A_FRAMES",124);p->steps=4;p->dit_layers=50;
+        if(p->frames!=124 && p->frames!=192)goto done;
+        p->seed=368041;p->sampler=H3_SAMPLER_EULER;p->audio_sigma_shift=4;p->core_reuse=1;p->denoise_reuse=1;
+        p->first_frame=line[j*3];p->save_latent_path=line[j*3+2];p->on_progress=on_progress;
+        g_start=now();
+        printf("V4A_PREP_START request=%d\n",j+1);
+        fprintf(stderr,"V4A_PHASE PREP request=%d\n",j+1);
+        setenv("GXS_V4A_PREP_ONLY","1",1);
+        void *pool=h3_autorelease_push();
+        h3_result *result=h3_generate(ctx[j],line[j*3+1],p);
+        if(result) h3_result_free(result);
+        h3_autorelease_pop(pool);
+        const char *err=h3_last_error(ctx[j]);
+        if(!err || !strstr(err,"V4A precompute complete")) {fprintf(stderr,"V4A_PREP_FAILED %s\n",err?err:"unknown");goto done;}
+        printf("V4A_PREP_READY request=%d seconds=%.6f\n",j+1,now()-g_start);
+    }
+    unsetenv("GXS_V4A_PREP_ONLY");
+    setenv("GXS_V4A_REQUIRE_CONDITION_HIT","1",1);
+    setenv("GXS_V4A_LATENT_ONLY","1",1);
+    setenv("GXS_PACE_MS","300",1);
+    setenv("GXS_V4A_CAPTURE_AND_RUN","1",1);
+    for(int j=0;j<2;j++) {
+        g_start=now();
+        printf("V4A_DENOISE_START request=%d\n",j+1);
+        fprintf(stderr,"V4A_PHASE DENOISE request=%d\n",j+1);
+        void *pool=h3_autorelease_push();
+        h3_result *result=h3_generate(ctx[j],line[j*3+1],&params[j]);
+        if(result) h3_result_free(result);
+        h3_autorelease_pop(pool);
+        const char *err=h3_last_error(ctx[j]);
+        if(!err || !strstr(err,"V4A latent saved")) {fprintf(stderr,"V4A_DENOISE_FAILED %s\n",err?err:"unknown");goto done;}
+        printf("V4A_DENOISE_READY request=%d seconds=%.6f\n",j+1,now()-g_start);
+        if(!j) {
+            unsetenv("GXS_V4A_CAPTURE_AND_RUN");
+            setenv("H3_ATTENTION_CACHE",cache,1);
+            setenv("GXS_PRELOAD_CACHE","1",1);setenv("GXS_WEIGHT_BANK","1",1);
+        }
+    }
+    status=0;
+done:
+    for(int i=0;i<6;i++)free(line[i]);
+    for(int j=0;j<2;j++)if(ctx[j])h3_free(ctx[j]);
+    h3_lab_bank_free();
+    return status;
+}
+
 int main(int argc, char **argv) {
+    if (argc==4 && !strcmp(argv[1],"--v4a-precomputed-batch"))
+        return run_v4a(argv[2],argv[3]);
+    if (argc==4 && !strcmp(argv[1],"--weight-bank"))
+        return run_weight_bank(argv[2],argv[3],0);
+    if (argc==4 && !strcmp(argv[1],"--weight-bank-guide"))
+        return run_weight_bank(argv[2],argv[3],1);
     g_start = now();
     setvbuf(stdout, NULL, _IOLBF, 0);
 
@@ -133,7 +271,7 @@ int main(int argc, char **argv) {
                model->fl2va_transformer.tensors);
     }
 
-    if (!getenv("H3_ATTENTION_CACHE") && !getenv("H3SPIKE_SSD")) {
+    if (!getenv("GXS_TRACE") && !getenv("H3_ATTENTION_CACHE") && !getenv("H3SPIKE_SSD")) {
         char cache_path[1024];
         snprintf(cache_path, sizeof(cache_path), "%s/models/cache/dit_int8_v2.cache",
                  getenv("HOME") ? getenv("HOME") : "");
@@ -257,6 +395,7 @@ int main(int argc, char **argv) {
     params.reference_image_size = getenv("H3SPIKE_REF_IMAGE_SIZE") &&
         !strcmp(getenv("H3SPIKE_REF_IMAGE_SIZE"), "max") ?
         H3_REFERENCE_IMAGE_MAX : H3_REFERENCE_IMAGE_MATCH;
+    if (getenv("GXS_TRACE")) params.plan_attention_cache = -1;
     params.on_progress = on_progress;
     params.on_frame = on_frame;
     params.callback_opaque = NULL;

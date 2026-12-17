@@ -1,0 +1,18 @@
+{
+  "exit": -15,
+  "reason": "128 MiB guard",
+  "preload_ready": true,
+  "preload_wall_s": 32.930540042,
+  "wall_seconds": 45.175457334,
+  "guard_crossed_s": 43.563971875,
+  "swap_total_bytes": 370507776,
+  "whole_disk_delta": {
+    "Read": 58550665216,
+    "Write": 422424576
+  },
+  "layer_reuse_counts": {
+    "1": 0
+  },
+  "content_submit_to_done_s": {},
+  "decoded": {}
+}

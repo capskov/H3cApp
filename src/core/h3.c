@@ -1146,6 +1146,10 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
         ctx->conditioning_key &&
         !strcmp(ctx->conditioning_key, conditioning_key);
     char detail[512];
+    if (getenv("GXS_V4A_REQUIRE_CONDITION_HIT") && !conditioning_hit) {
+        h3_set_error(ctx,"V4A refuses to regenerate conditions with bank active");
+        goto cleanup;
+    }
     if (conditioning_hit) {
         size_t cached_reference_count = 0;
         if (!h3_conditioning_cache_load(
@@ -2432,6 +2436,14 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
     if (!dit_is_cached) h3_dit_free(dit);
     dit = NULL;
     if (progress.cancelled) goto cleanup;
+    if (getenv("GXS_V4A_LATENT_ONLY")) {
+        if (!params->save_latent_path) {
+            h3_set_error(ctx,"V4A latent path required"); goto cleanup;
+        }
+        fprintf(stderr,"V4A_LATENT_READY frames=%d\n",temporal.frame_count);
+        h3_set_error(ctx,"V4A latent saved (intentional stop before decode)");
+        goto cleanup;
+    }
     h3_video_vae_set_cancel(params->cancel_requested);
     const char *decode_forced = h3_option("H3_FORCED_AUDIO_DECODE");
     if (forced_pcm && !(decode_forced && *decode_forced &&

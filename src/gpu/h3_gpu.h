@@ -166,6 +166,9 @@ int h3_gpu_begin(h3_gpu *gpu);
 int h3_gpu_continue(h3_gpu *gpu);
 int h3_gpu_submit(h3_gpu *gpu);
 const char *h3_gpu_error(const h3_gpu *gpu);
+const void *h3_probe_buffer_identity(const h3_gpu_tensor *tensor);
+h3_gpu_tensor *h3_probe_borrow_tensor(h3_gpu *target, const h3_gpu_tensor *source);
+uint64_t h3_probe_metal_bytes(const h3_gpu *gpu);
 int h3_gpu_get_stats(const h3_gpu *gpu, h3_gpu_stats *stats);
 /* Optional benchmark labels. With H3_PROFILE set, marks and context teardown
  * print wall time alongside command-buffer GPU time and allocation counters. */

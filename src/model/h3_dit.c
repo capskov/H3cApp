@@ -1,5 +1,6 @@
 #include <time.h>
 #include "h3_dit_private.h"
+#include "h3_resident_probe.h"
 void h3_dit_fail(char *error, size_t error_size, const char *format, ...) {
     if (!error || !error_size) return;
     va_list arguments;
@@ -761,6 +762,12 @@ static int denoise_euler_gpu(h3_dit *dit, float *video_latent,
             ok = 0;
             break;
         }
+        if (h3_resident_probe(dit->gpu, "euler_before_enqueue", step, 0) ||
+            (step == 0 && getenv("GXS_STOP_BEFORE_ENQUEUE"))) {
+            h3_dit_fail(error, error_size, "GXS probe: stopped before Euler enqueue");
+            ok = 0;
+            break;
+        }
         h3_dit_report(progress, progress_opaque, "denoise enqueue", step,
                dit->sigmas.steps);
         if (!command_active) {
@@ -925,6 +932,13 @@ static int denoise_euler_gpu(h3_dit *dit, float *video_latent,
                      "denoising preview stopped at step %d", step + 1);
                 ok = 0;
             }
+        }
+        if (ok && (h3_resident_probe(dit->gpu, "euler_after_enqueue", step, 0) ||
+                   (step == 0 && getenv("GXS_STOP_AFTER_ENQUEUE")))) {
+            if (h3_gpu_command_open(dit->gpu)) (void)h3_gpu_submit(dit->gpu);
+            (void)h3_resident_probe(dit->gpu, "euler_stop_drained", step, 0);
+            h3_dit_fail(error, error_size, "GXS probe: stopped after first Euler enqueue");
+            ok = 0;
         }
         if (ok) h3_dit_report(progress, progress_opaque, "denoise enqueue", step + 1,
                        dit->sigmas.steps);

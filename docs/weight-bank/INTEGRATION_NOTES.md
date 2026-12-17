@@ -1,0 +1,2 @@
+# Possible upstream integration
+Prefer an opt-in scoped weight-only bank keyed by model identity and load-affecting options. Preserve the upstream Prepared DiT conditioning keys. Keep conditioning, denoise and decode as explicit resource phases, and release each task's dynamic buffers. A queue or partial residency could help users supply new requests when memory is constrained. A production design should add lifecycle, numeric parity and concurrency tests. These are suggestions, not features implemented or benchmarked here.

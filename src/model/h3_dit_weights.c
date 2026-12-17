@@ -1,6 +1,7 @@
 /* The DiT's block weights: loading them resident (plain and HyperFlow's factored blocks), streaming them from the SSD or from the int8 attention cache, and quantizing them. Split out of h3_dit.c. */
 #include "h3_dit_private.h"
 #include "h3_metal.h"
+#include "h3_resident_probe.h"
 /* refiner/index identify the block for LoRA lookup (token-refiner blocks
  * are separate targets from the 50 DiT blocks). */
 int h3_dit_load_block(h3_dit *dit, h3_dit_block *block, const char *prefix,
@@ -1132,6 +1133,158 @@ static int read_comfy_layer(h3_dit_attention_job *job) {
     if (!job->ok) job->bytes = 0;
     job->seconds = h3_dit_stream_now() - started;
     return job->ok;
+}
+
+int h3_dit_load_cache_resident_block(h3_dit *dit, unsigned index,
+                                      char *error, size_t error_size) {
+    h3_attention_cache_offsets off;
+    attention_cache_offsets(index, &off);
+    h3_dit_block *block = &dit->blocks[index];
+    const char *path = dit->attention_cache_path;
+    /* Use the existing F_NOCACHE reader to pread straight into each
+       destination Metal buffer. No intermediate BF16 weight or new cache. */
+#define RESTORE_I8(field, count) do { \
+    const size_t n = (count); \
+    block->field = h3_gpu_tensor_new_i8(dit->gpu, n); \
+    if (!block->field) {h3_dit_fail(error, error_size, "cannot allocate resident I8");return 0;} \
+    if (!h3_gpu_tensor_stream_file_i8(block->field, path, off.field, n, error, error_size)) return 0; \
+} while (0)
+#define RESTORE_SCALES(field, count) do { \
+    const size_t n = (count); \
+    block->field = h3_gpu_tensor_new_f32(dit->gpu, n); \
+    if (!block->field) {h3_dit_fail(error, error_size, "cannot allocate resident scales");return 0;} \
+    if (!h3_gpu_tensor_stream_file_f32(block->field, path, off.field, n, error, error_size)) return 0; \
+} while (0)
+    RESTORE_I8(qkv_int8, (size_t)INNER * 3 * HIDDEN);
+    RESTORE_SCALES(qkv_scales, INNER * 3);
+    RESTORE_I8(out_int8, (size_t)HIDDEN * INNER);
+    RESTORE_SCALES(out_scales, HIDDEN);
+    RESTORE_I8(fc1_int8, (size_t)FFN * 2 * HIDDEN);
+    RESTORE_SCALES(fc1_scales, FFN * 2);
+    RESTORE_I8(fc2_int8, (size_t)HIDDEN * FFN);
+    RESTORE_SCALES(fc2_scales, HIDDEN);
+#undef RESTORE_I8
+#undef RESTORE_SCALES
+    return 1;
+}
+
+/* Serial experiment only: pure weights shared across new per-job DiT/GPU
+ * contexts. No conditions, kernels, mapped latents or activations retained. */
+static h3_dit *lab_bank;
+static uint8_t lab_bank_id[32];
+static unsigned lab_bank_ready;
+void h3_lab_bank_free(void) {
+    if (!lab_bank) return;
+    for (unsigned i=0; i<H3_DIT_BLOCKS; i++) h3_dit_free_block(&lab_bank->blocks[i]);
+    if (lab_bank->gpu) h3_gpu_free(lab_bank->gpu);
+    if (lab_bank->weights) h3_weight_store_free(lab_bank->weights);
+    free(lab_bank->attention_cache_path);
+    free(lab_bank); lab_bank=NULL; lab_bank_ready=0;
+}
+int h3_lab_bank_preload(const char *transformer, const char *cache,
+                       char *error, size_t error_size) {
+    if (lab_bank || !cache || h3_dit_detect_model_kind(transformer)!=H3_CACHE_MODEL_FL2VA)
+        return 0;
+    lab_bank=calloc(1,sizeof(*lab_bank));
+    if (!lab_bank) return 0;
+    lab_bank->weights=h3_weight_store_open(transformer,error,error_size);
+    if (!lab_bank->weights) goto fail;
+    uint8_t legacy[32];
+    h3_weight_store_fingerprint(lab_bank->weights,lab_bank_id);
+    h3_weight_store_fingerprint_legacy(lab_bank->weights,legacy);
+    if (!h3_dit_attention_cache_validate(cache,1,H3_CACHE_MODEL_FL2VA,lab_bank_id,legacy,error,error_size)) goto fail;
+    lab_bank->attention_cache_path=strdup(cache);
+    lab_bank->gpu=h3_gpu_create("h3_shaders.metal",error,error_size);
+    if (!lab_bank->attention_cache_path || !lab_bank->gpu || !h3_gpu_has_int8_mlp(lab_bank->gpu)) goto fail;
+    for (unsigned i=0;i<H3_DIT_BLOCKS;i++) {
+        char prefix[64];
+        if (h3_resident_probe(lab_bank->gpu,"bank_block_start",(int)i,0)) goto pressure;
+        snprintf(prefix,sizeof(prefix),"blocks.%u.",i);
+        if (!h3_dit_load_block_norms(lab_bank,&lab_bank->blocks[i],prefix,error,error_size) ||
+            !h3_dit_load_cache_resident_block(lab_bank,i,error,error_size)) goto fail;
+        if (h3_resident_probe(lab_bank->gpu,"bank_block_ready",(int)i,0)) goto pressure;
+        lab_bank_ready=i+1;
+        if ((i+1)%10==0 && i+1<H3_DIT_BLOCKS) {
+            printf("BANK_GROUP_READY %u/%u\n",i+1,H3_DIT_BLOCKS);fflush(stdout);
+            const struct timespec pause={1,500000000L};
+            nanosleep(&pause,NULL);
+        }
+    }
+    if (h3_resident_probe(lab_bank->gpu,"bank_complete",50,0)) goto pressure;
+    return 1;
+pressure:
+    h3_dit_fail(error,error_size,"Swap protection after %u resident blocks",lab_bank_ready);
+fail:
+    h3_lab_bank_free(); return 0;
+}
+int h3_lab_bank_is_ready(void) {
+    return lab_bank && lab_bank_ready==H3_DIT_BLOCKS;
+}
+int h3_lab_bank_capture(h3_dit *dit, char *error, size_t error_size) {
+    if (lab_bank || dit->attention_stream || dit->ssd_streaming || dit->hyperflow ||
+        dit->overlay || dit->preload_int8_resident || !dit->int8_mlp ||
+        !dit->int8_qkv || !dit->int8_attention_out ||
+        h3_resident_probe(dit->gpu,"guide_before_capture",50,0)) {
+        h3_dit_fail(error,error_size,"guide cannot capture original resident weights");
+        return 0;
+    }
+    for (unsigned i=0;i<H3_DIT_BLOCKS;i++) {
+        h3_dit_block *b=&dit->blocks[i];
+        if (!dit->block_active[i] || !b->norm1 || !b->norm2 || !b->q_norm ||
+            !b->k_norm || !b->qkv_int8 || !b->qkv_scales || !b->out_int8 ||
+            !b->out_scales || !b->fc1_int8 || !b->fc1_scales || !b->fc2_int8 ||
+            !b->fc2_scales || b->qkv || b->out || b->fc1 || b->fc2) {
+            h3_dit_fail(error,error_size,"guide did not produce all 50 INT8 blocks");
+            return 0;
+        }
+    }
+    lab_bank=calloc(1,sizeof(*lab_bank));
+    if (!lab_bank) return 0;
+    /* Transfer ownership without copying the backing MTLBuffers. The guide
+       used blocking submits for weight conversion before reaching here. */
+    h3_weight_store_fingerprint(dit->weights,lab_bank_id);
+    memcpy(lab_bank->blocks,dit->blocks,sizeof(dit->blocks));
+    memset(dit->blocks,0,sizeof(dit->blocks));
+    if (getenv("GXS_V4A_CAPTURE_AND_RUN")) {
+        for (unsigned i=0;i<H3_DIT_BLOCKS;i++) {
+            h3_dit_block *s=&lab_bank->blocks[i];
+#define LOG_BANK_FIELD(k) fprintf(stderr,"V4A_BUFFER capture generation=1 layer=%u field=" #k " id=%p bytes=%zu\n", i+1,h3_probe_buffer_identity(s->k),h3_gpu_tensor_bytes(s->k))
+            LOG_BANK_FIELD(norm1);LOG_BANK_FIELD(norm2);LOG_BANK_FIELD(q_norm);LOG_BANK_FIELD(k_norm);
+            LOG_BANK_FIELD(qkv_int8);LOG_BANK_FIELD(qkv_scales);LOG_BANK_FIELD(out_int8);LOG_BANK_FIELD(out_scales);
+            LOG_BANK_FIELD(fc1_int8);LOG_BANK_FIELD(fc1_scales);LOG_BANK_FIELD(fc2_int8);LOG_BANK_FIELD(fc2_scales);
+#undef LOG_BANK_FIELD
+        }
+    }
+    lab_bank_ready=H3_DIT_BLOCKS;
+    return 1;
+}
+int h3_lab_bank_borrow(h3_dit *dit, unsigned index, char *error, size_t error_size) {
+    if (!lab_bank || lab_bank_ready!=H3_DIT_BLOCKS || index>=H3_DIT_BLOCKS) {
+        h3_dit_fail(error,error_size,"complete lab bank unavailable"); return 0;
+    }
+    if (index==0) {
+        uint8_t request_id[32];
+        h3_weight_store_fingerprint(dit->weights, request_id);
+        if (memcmp(request_id,lab_bank_id,sizeof(request_id))) {
+            h3_dit_fail(error,error_size,"lab bank model fingerprint mismatch"); return 0;
+        }
+    }
+    h3_dit_block *block=&dit->blocks[index], *saved=&lab_bank->blocks[index];
+#define BORROW(k) do { \
+    block->k=h3_probe_borrow_tensor(dit->gpu,saved->k); \
+    if (!block->k || h3_probe_buffer_identity(block->k)!=h3_probe_buffer_identity(saved->k)) { \
+        h3_dit_fail(error,error_size,"cannot borrow weight " #k); return 0; \
+    } \
+    if (getenv("GXS_V4A_REQUIRE_CONDITION_HIT")) \
+        fprintf(stderr,"V4A_BUFFER borrow generation=1 layer=%u field=" #k " id=%p bytes=%zu\n", \
+                index+1,h3_probe_buffer_identity(block->k),h3_gpu_tensor_bytes(block->k)); \
+} while(0)
+    BORROW(norm1); BORROW(norm2); BORROW(q_norm); BORROW(k_norm);
+    BORROW(qkv_int8); BORROW(qkv_scales); BORROW(out_int8); BORROW(out_scales);
+    BORROW(fc1_int8); BORROW(fc1_scales); BORROW(fc2_int8); BORROW(fc2_scales);
+#undef BORROW
+    fprintf(stderr,"BANK_REUSE layer=%u main_weight_file_reads=0 new_metal_buffers=0\n",index+1);
+    return 1;
 }
 
 int h3_dit_read_attention_layer(h3_dit_attention_job *job) {

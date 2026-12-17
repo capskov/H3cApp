@@ -1,0 +1,16 @@
+{
+  "exit": 1,
+  "reason": "process exit",
+  "preload_ready": false,
+  "preload_wall_s": null,
+  "wall_seconds": 14.060430083,
+  "guard_crossed_s": 13.291716000000001,
+  "swap_total_bytes": 849608704,
+  "whole_disk_delta": {
+    "Read": 19348578304,
+    "Write": 852393984
+  },
+  "layer_reuse_counts": {},
+  "content_submit_to_done_s": {},
+  "decoded": {}
+}
