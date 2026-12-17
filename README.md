@@ -1,5 +1,7 @@
 # H3cApp
 
+> **Experimental research branch (capskov):** [DiT Weight Bank — technical results, research history, evidence and reproduction](docs/weight-bank/README.md). This opt-in CLI proof of concept is based on v0.14.2, not the upstream packaged app. Its ~99% reduction concerns repeated pre-denoise preparation only.
+
 [English](README.md) | [日本語](README.ja.md)
 
 **Create AI videos with sound and still images directly on your Mac.**

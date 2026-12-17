@@ -27,3 +27,7 @@ cd build/bin
 ~~~
 
 The source checks the latent header and frame count. Verify final frame count, resolution, frame rate and audio on the decoded MP4 independently. Inputs must use caller-supplied approved images. These public instructions are adapted from the already-run local commands; no new generation was commissioned for publication.
+
+## Reading the results
+
+Use the experiment's own source and [evidence index](EVIDENCE_INDEX.md) to distinguish phase-boundary probes from full clips. The published instructions are adapted from local tested commands; the public substitute input examples and full same-request regression have not been run. No new inference was performed during the documentation update. Refer to [benchmarks](BENCHMARKS.md) for timing definitions and [limitations](LIMITATIONS.md) before comparing results.
